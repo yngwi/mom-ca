@@ -78,16 +78,19 @@ declare function index:index-abfrage($term, $coll){
 (: Opening all public charters costs about 0.4 s per query, the
    collections with register markup a tenth of that. The list is
    recomputed daily like the home page statistics, so markup in a
-   collection that had none shows up in the registers within a day. :)
+   collection that had none shows up in the registers within a day.
+   The cached entry is a string, the time of its computation followed by
+   the paths, because a cached node keeps the query that built it in
+   memory. :)
 declare function index:register-charters() as document-node()* {
-    let $cached := cache:get('index', 'register-collections')
+    let $cached := tokenize(string(cache:get('index', 'register-collections')), '&#10;')
     let $paths :=
-        if (exists($cached) and current-dateTime() - xs:dateTime($cached/@created) lt xs:dayTimeDuration('P1D')) then
-            $cached/path/string()
+        if ($cached[1] castable as xs:dateTime and current-dateTime() - xs:dateTime($cached[1]) lt xs:dayTimeDuration('P1D')) then
+            subsequence($cached, 2)
         else
             let $all := collection(concat(conf:param("data-db-base-uri"), "/metadata.charter.public"))
             let $paths := distinct-values(for $node in ($all//cei:persName[@key] | $all//cei:index[@lemma]) return util:collection-name($node))
-            let $put := cache:put('index', 'register-collections', <paths created="{ current-dateTime() }">{ for $path in $paths return <path>{ $path }</path> }</paths>)
+            let $put := cache:put('index', 'register-collections', string-join((string(current-dateTime()), $paths), '&#10;'))
             return $paths
     return
     if (empty($paths)) then () else collection($paths)

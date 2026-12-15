@@ -109,6 +109,7 @@
     <property name="my-exist" value="my/eXist"/>
     <property name="my-exist-core" value="${my-exist}/exist-core"/>
     <property name="my-exist-extensions-src" value="${my-exist}/extensions/modules"/>
+    <property name="my-exist-extensions-indexes" value="${my-exist}/extensions/indexes"/>
     <property name="my-exist-lib" value="${my-exist}/lib"/>
     <property name="my-exist-autodeploy" value="${my-exist}/autodeploy"/>
     <property name="my-exist-jetty" value="${my-exist}/tools/jetty"/>
@@ -485,7 +486,11 @@
         <copy todir="${exist-home}/extensions/modules" overwrite="true">
             <fileset dir="${my-exist-extensions-src}"/>
         </copy>
-		
+
+        <copy todir="${exist-home}/extensions/indexes" overwrite="true">
+            <fileset dir="${my-exist-extensions-indexes}"/>
+        </copy>
+
 		<copy todir="${exist-home}/exist-core" overwrite="true">
             <fileset dir="${my-exist-core}"/>
         </copy>

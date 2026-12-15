@@ -106,8 +106,6 @@ public class LuceneIndexWorker implements OrderedValuesIndex, QNamedKeysIndex {
     static final Logger LOG = LogManager.getLogger(LuceneIndexWorker.class);
     
     protected LuceneIndex index;
-    
-    private LuceneMatchListener matchListener = null;
 
     private XMLToQuery queryTranslator;
 
@@ -308,11 +306,10 @@ public class LuceneIndexWorker implements OrderedValuesIndex, QNamedKeysIndex {
         }
         if (!needToFilter)
             return null;
-        if (matchListener == null)
-            matchListener = new LuceneMatchListener(index, broker, proxy);
-        else
-            matchListener.reset(broker, proxy);
-        return matchListener;
+        // A listener kept in this worker holds its receiver chain, and with
+        // it the last query that serialized matches, until the next match
+        // on the same broker. Idle brokers kept such queries in memory.
+        return new LuceneMatchListener(index, broker, proxy);
     }
 
     protected void removeDocument(int docId) {

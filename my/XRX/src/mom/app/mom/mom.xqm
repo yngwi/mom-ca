@@ -10,37 +10,32 @@ declare namespace eag="http://www.archivgut-online.de/eag";
 import module namespace metadata="http://www.monasterium.net/NS/metadata"
     at "../metadata/metadata.xqm";
 
-declare function mom:statistics() {
-
-    let $timestamp-current := datetime:timestamp(current-dateTime())
-    let $timestamp-cached := xs:integer(cache:get('statistics', 'portal')//xrx:param[@name='timestamp']/text())
-    let $outofdate := (($timestamp-current - $timestamp-cached) gt 86400000) or empty(cache:get('statistics', 'portal'))
-    
-    let $update :=
-        if($outofdate) then
-            (: metadata base collections :)
+(: The counts are cached as a string, because a cached node keeps the query
+   that built it in memory. :)
+declare function mom:statistics() as element(xrx:statistics) {
+    let $names := ('timestamp', 'archives', 'fonds', 'collections', 'charters', 'graphics')
+    let $cached := tokenize(string(cache:get('statistics', 'portal')), ' ')
+    let $values :=
+        if (count($cached) = count($names) and $cached[1] castable as xs:integer
+            and datetime:timestamp(current-dateTime()) - xs:integer($cached[1]) le 86400000) then $cached
+        else
             let $metadata-archive-collection := metadata:base-collection('archive', 'public')
             let $metadata-fond-collection := metadata:base-collection('fond', 'public')
             let $metadata-collection-collection := metadata:base-collection('collection', 'public')
             let $metadata-charter-collection := metadata:base-collection('charter', 'public')
-            (: statistics :)
-            let $archives := count($metadata-archive-collection[.//eag:eag])
-            let $fonds := count($metadata-fond-collection[.//ead:ead])
-            let $collections := count($metadata-collection-collection[.//cei:cei])
-            let $charters := count($metadata-charter-collection)
-            let $graphics := count($metadata-charter-collection//cei:graphic/@url)
-            let $statistics := 
-                <xrx:statistics>
-                    <xrx:param name="timestamp">{ datetime:timestamp(current-dateTime()) }</xrx:param>
-                    <xrx:param name="archives">{ $archives }</xrx:param>
-                    <xrx:param name="fonds">{ $fonds }</xrx:param>
-                    <xrx:param name="collections">{ $collections }</xrx:param>
-                    <xrx:param name="charters">{ $charters }</xrx:param>
-                    <xrx:param name="graphics">{ $graphics }</xrx:param>
-                </xrx:statistics>
-            return
-            cache:put('statistics', 'portal', $statistics)
-        else()
+            let $values := (
+                string(datetime:timestamp(current-dateTime())),
+                string(count($metadata-archive-collection[.//eag:eag])),
+                string(count($metadata-fond-collection[.//ead:ead])),
+                string(count($metadata-collection-collection[.//cei:cei])),
+                string(count($metadata-charter-collection)),
+                string(count($metadata-charter-collection//cei:graphic/@url))
+            )
+            let $put := cache:put('statistics', 'portal', string-join($values, ' '))
+            return $values
     return
-    cache:get('statistics', 'portal')
+    <xrx:statistics>{
+        for $name at $pos in $names
+        return <xrx:param name="{ $name }">{ $values[$pos] }</xrx:param>
+    }</xrx:statistics>
 };
