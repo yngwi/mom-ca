@@ -190,15 +190,43 @@ declare function atom:normalized-copy($node as node()) as node() {
 };
 
 (: Two documents with the same atom id in one collection make the entry's page
-   ambiguous, so a store that would create such a pair is refused. :)
+   ambiguous, so a store that would create such a pair is refused. A lookup
+   reads the whole collection. A publication or an import stores thousands of
+   entries in one request, and a lookup for each of them would make its time
+   grow with the square of their number. So the first store into a collection in a
+   request looks its id up, and from the second on the request keeps the
+   collection's ids in memory. :)
 declare function atom:check-unique-id($base-collection as xs:string, $resource as xs:string, $entry as node()) as empty-sequence() {
     let $id := string($entry/self::atom:entry/atom:id)
-    let $other :=
-        if($id = '' or not(xmldb:collection-available($base-collection))) then ()
-        else xmldb:xcollection($base-collection)/atom:entry[atom:id = $id][atom:decoded-name(util:document-name(.)) != atom:decoded-name($resource)]
+    let $name := atom:decoded-name($resource)
+    let $key := concat('atom:ids ', $base-collection)
+    let $kept := if(request:exists()) then request:get-attribute($key) else ()
     return
-    if(exists($other)) then
-        error(xs:QName('atom:duplicate'), concat('The atom id ', $id, ' already belongs to ', util:document-name($other[1]), ' in ', $base-collection, '.'))
+    if($id = '' or not(xmldb:collection-available($base-collection))) then ()
+    else if(empty($kept)) then
+        let $others :=
+            for $other in xmldb:xcollection($base-collection)/atom:entry[atom:id = $id]
+            let $other-name := atom:decoded-name(util:document-name($other))
+            where $other-name != $name
+            return $other-name
+        let $refuse := atom:refuse-duplicate($id, $others, $base-collection)
+        return
+        if(request:exists()) then request:set-attribute($key, 'looked up') else ()
+    else
+        let $ids :=
+            if($kept instance of map(*)) then $kept
+            else map:merge(
+                for $other in xmldb:xcollection($base-collection)/atom:entry
+                let $other-id := string($other/atom:id)
+                group by $other-id
+                return map:entry($other-id, for $o in $other return atom:decoded-name(util:document-name($o))))
+        let $refuse := atom:refuse-duplicate($id, $ids($id)[. != $name], $base-collection)
+        return request:set-attribute($key, map:put($ids, $id, distinct-values(($ids($id), $name))))
+};
+
+declare function atom:refuse-duplicate($id as xs:string, $others as xs:string*, $base-collection as xs:string) as empty-sequence() {
+    if(exists($others)) then
+        error(xs:QName('atom:duplicate'), concat('The atom id ', $id, ' already belongs to ', $others[1], ' in ', $base-collection, '.'))
     else ()
 };
 
