@@ -1,6 +1,6 @@
 <?xml version="1.0"?>
 <!-- @author: Jochen Graf -->
-<project name="XRX" default="install" basedir="." xmlns:unless="ant:unless">
+<project name="XRX" default="install" basedir="." xmlns:if="ant:if" xmlns:unless="ant:unless">
 
     <fail message="Missing per-install configuration. Copy each of build.properties.xml.example, jetty.properties.example and wrapper.local.conf.example without .example and adapt it.">
         <condition>
@@ -122,6 +122,8 @@
 
     <!-- YAJSW -->
     <property name="wrapper-home" value="${exist-home}/tools/yajsw"/>
+    <property name="systemd-unit-file" value="/etc/systemd/system/eXist-db.service"/>
+    <property name="init-script-file" value="/etc/init.d/eXist-db"/>
 
 
     <!-- #######################
@@ -263,9 +265,35 @@
         </typedef>
     </target>
 
-    <target name="start" description="Starts the XRX Application Server">
+    <!-- systemd 260 and later run no init scripts, so on hosts with systemd eXist runs as a native unit,
+         and elsewhere under YAJSW's init script. -->
+    <target name="detect-daemon">
+        <condition property="systemd">
+            <available file="/run/systemd/system" type="dir"/>
+        </condition>
+        <condition property="systemd-unit">
+            <and>
+                <isset property="systemd"/>
+                <available file="${systemd-unit-file}"/>
+            </and>
+        </condition>
+        <condition property="init-script">
+            <available file="${init-script-file}"/>
+        </condition>
+        <condition property="yajsw-daemon">
+            <or>
+                <not><isset property="systemd"/></not>
+                <isset property="init-script"/>
+            </or>
+        </condition>
+    </target>
+
+    <target name="start" depends="detect-daemon" description="Starts the XRX Application Server">
         <log message="Starting XRX Application Server"/>
-        <exec executable="${wrapper-home}/bin/startDaemonNoPriv.sh"/>
+        <exec executable="systemctl" failonerror="true" if:set="systemd-unit">
+            <arg line="start eXist-db"/>
+        </exec>
+        <exec executable="${wrapper-home}/bin/startDaemonNoPriv.sh" unless:set="systemd-unit"/>
     </target>
 
     <target name="sleep-until-started">
@@ -277,19 +305,27 @@
         </waitfor>
     </target>
 
-    <target name="stop" description="Stops the XRX Application Server">
+    <target name="stop" depends="detect-daemon" description="Stops the XRX Application Server">
         <log message="Stopping XRX Application Server"/>
-        <exec executable="${wrapper-home}/bin/stopDaemonNoPriv.sh"/>
+        <exec executable="systemctl" failonerror="true" if:set="systemd-unit">
+            <arg line="stop eXist-db"/>
+        </exec>
+        <exec executable="${wrapper-home}/bin/stopDaemonNoPriv.sh" unless:set="systemd-unit"/>
     </target>
 
-    <target name="restart" description="Restarts the XRX Application Server">
+    <target name="restart" depends="detect-daemon" description="Restarts the XRX Application Server">
         <log message="Restarting XRX Application Server"/>
-        <exec executable="${wrapper-home}/bin/stopDaemon.sh">
-            <arg value="stop"/>
+        <exec executable="systemctl" failonerror="true" if:set="systemd-unit">
+            <arg line="restart eXist-db"/>
         </exec>
-        <exec executable="${wrapper-home}/bin/startDaemon.sh">
-            <arg value="start"/>
-        </exec>
+        <sequential unless:set="systemd-unit">
+            <exec executable="${wrapper-home}/bin/stopDaemon.sh">
+                <arg value="stop"/>
+            </exec>
+            <exec executable="${wrapper-home}/bin/startDaemon.sh">
+                <arg value="start"/>
+            </exec>
+        </sequential>
     </target>
 
     <target name="install" description="Installs the XRX Application Server">
@@ -672,8 +708,11 @@
              wrapper.port. Without it YAJSW takes the first free port from 15003 on, which an outbound
              firewall rule for eXist's account can't follow. Without wrapper.java.umask YAJSW starts
              eXist under wrapper.app.account with umask 0000, so every account could write the
-             database files eXist creates. wrapper.umask sets only the wrapper's own. -->
+             database files eXist creates. wrapper.umask sets only the wrapper's own. After an
+             OutOfMemoryError eXist kept running for days without answering; ExitOnOutOfMemoryError
+             ends the JVM instead, and the wrapper starts it again. -->
         <echo file="${wrapper-home}/conf/wrapper.conf" append="true">
+wrapper.java.additional.7=-XX:+ExitOnOutOfMemoryError
 wrapper.port=15003
 wrapper.java.umask=0027
 wrapper.startup.timeout=1800
@@ -720,14 +759,43 @@ include=${basedir}/wrapper.local.conf
         </chown>
     </target>
 
-    <target name="install-daemon">
+    <target name="install-daemon" depends="detect-daemon">
         <log message="Installing the eXist daemon"/>
-        <exec executable="${wrapper-home}/bin/installDaemonNoPriv.sh"/>
+        <exec executable="${wrapper-home}/bin/installDaemonNoPriv.sh" unless:set="systemd"/>
+        <sequential if:set="systemd">
+            <exec executable="${wrapper-home}/bin/uninstallDaemonNoPriv.sh" failonerror="true" if:set="init-script"/>
+            <exec executable="sh" outputproperty="java-command" failonerror="true">
+                <arg value="-c"/>
+                <arg value="command -v java"/>
+            </exec>
+            <copy file="build/eXist-db.service" tofile="${systemd-unit-file}" overwrite="true">
+                <filterset>
+                    <filter token="java" value="${java-command}"/>
+                    <filter token="wrapper-home" value="${basedir}/${wrapper-home}"/>
+                </filterset>
+            </copy>
+            <exec executable="systemctl" failonerror="true">
+                <arg value="daemon-reload"/>
+            </exec>
+            <exec executable="systemctl" failonerror="true">
+                <arg line="enable eXist-db"/>
+            </exec>
+            <property name="systemd-unit" value="true"/>
+        </sequential>
     </target>
 
-    <target name="uninstall-daemon">
+    <target name="uninstall-daemon" depends="detect-daemon">
         <log message="Removing the eXist daemon"/>
-        <exec executable="${wrapper-home}/bin/uninstallDaemon.sh"/>
+        <sequential if:set="systemd-unit">
+            <exec executable="systemctl" failonerror="true">
+                <arg line="disable --now eXist-db"/>
+            </exec>
+            <delete file="${systemd-unit-file}"/>
+            <exec executable="systemctl" failonerror="true">
+                <arg value="daemon-reload"/>
+            </exec>
+        </sequential>
+        <exec executable="${wrapper-home}/bin/uninstallDaemonNoPriv.sh" if:set="yajsw-daemon"/>
     </target>
 
     <target name="set-admin-password" depends="exist-classpath">

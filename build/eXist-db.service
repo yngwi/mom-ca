@@ -1,0 +1,26 @@
+[Unit]
+Description=eXist-db for MOM-CA
+After=network.target
+StartLimitIntervalSec=30min
+StartLimitBurst=5
+
+[Service]
+Type=forking
+PIDFile=/run/wrapper.eXist-db.pid
+ExecStart=@java@ -Dwrapper.pidfile=/run/wrapper.eXist-db.pid -Dwrapper.service=true -Dwrapper.visible=false -Djna_tmpdir=@wrapper-home@/tmp -jar @wrapper-home@/wrapper.jar -tx @wrapper-home@/conf/wrapper.conf
+ExecStop=@java@ -Dwrapper.pidfile=/run/wrapper.eXist-db.pid -Dwrapper.service=true -Dwrapper.visible=false -Djna_tmpdir=@wrapper-home@/tmp -jar @wrapper-home@/wrapper.jar -px @wrapper-home@/conf/wrapper.conf
+# The wrapper stops eXist's JVM itself and waits up to wrapper.shutdown.timeout
+# (240 s). A signal to the whole control group, or a shorter limit, would end
+# eXist before its checkpoint, and the next start would reindex the database.
+# mixed still ends eXist's JVM when the wrapper is gone, because the JVM
+# outlives its wrapper and blocks the next wrapper's port.
+KillMode=mixed
+TimeoutStartSec=5min
+TimeoutStopSec=5min
+# The wrapper ends with 143 (SIGTERM) on every clean stop.
+SuccessExitStatus=143
+Restart=on-failure
+RestartSec=30
+
+[Install]
+WantedBy=multi-user.target
