@@ -61,34 +61,24 @@
     </xrx:auth>
     <xrx:body>
         {
-        (:
-        let $log1 := util:log('error', concat('username: ', $session-username))
-        let $log2 := util:log('error', concat('$concept: ', $concept))
-        let $log3 := util:log('error', concat('exists private skosfile?: ', exists($skosfile)))
-        let $log4 := util:log('error', concat('exists skos:definition?: ', exists($skoscontent/skos:Concept[@rdf:about=$concept]/skos:definition)))
-        let $log5 := util:log('error', concat('exists $data?: ', exists($data)))
-        :)
-        
-        let $result := if ($session-username != 'guest') then (
-            (: make hash before update :)
-            let $definition-content-hash := util:hash(util:serialize($target-definition, ()),'md5')
-            (: insert editor content into element :)
-            let $html-content := util:parse-html($data)
-            let $update := update replace $target-definition with <skos:definition rdf:datatype="rdf:XMLLiteral" rdf:parseType="Literal">{$html-content//BODY/*}</skos:definition>
-            (: make hash after update :)
-            let $update-content-hash := util:hash(util:serialize($target-definition, ()),'md5')
-            (: compare hash values :)
-            let $check-update-difference := compare($definition-content-hash, $update-content-hash)
-            (:
-            let $log6 := util:log('error', concat('$definition-content-hash: ', $definition-content-hash))
-            let $log7 := util:log('error', concat('$update-content-hash: ', $update-content-hash))
-            let $log8 := util:log('error', concat('$check-update-difference: ', $check-update-difference))
-            :)
-            (: give success message if values are different :)
-            return if ($check-update-difference = 0) then false()
-                else true()
-        )
-        else false()
+        let $concept-element := $skoscontent/skos:Concept[@rdf:about=$concept]
+        let $result :=
+            if ($session-username = 'guest' or empty($concept-element)) then false()
+            else
+                (: The editor sends HTML as application/xml. eXist parses a body that is one well-formed
+                   element as XML, and its string value has lost the markup, so the body is read as text.
+                   eXist checks types against $data's value when it compiles this service, so only
+                   document { $data } is passed to util:serialize. :)
+                let $html :=
+                    if ($data instance of node()) then util:serialize(document { $data }, 'method=xml omit-xml-declaration=yes indent=no')
+                    else string($data)
+                (: util:parse-html makes no body content of bare text, so the content is parsed inside a div. :)
+                let $content := util:parse-html(concat('<div>', $html, '</div>'))//BODY/div/node()
+                let $new-definition := <skos:definition rdf:datatype="rdf:XMLLiteral" rdf:parseType="Literal">{ $content }</skos:definition>
+                let $update :=
+                    if (exists($target-definition)) then update replace $target-definition with $new-definition
+                    else update insert $new-definition into $concept-element
+                return true()
         return <result>{$result}</result>
         }
     </xrx:body>
