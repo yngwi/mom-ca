@@ -146,14 +146,20 @@ declare function resolver:is-charter-existing($uri-tokens as xs:string*) as xs:b
         and exists(collection("/db/mom-data/metadata.charter.public" || xmldb:encode-uri("/" || string-join($path-tokens[position() lt last()], "/")))//atom:id[. = $atomid])
 };
 
-(: Tests whether or not a private resource (collection or charter) as indicated by the provided URI tokens and resource type is existing :)
+(: Tests whether or not a private resource (collection or charter) as indicated by the provided URI tokens and resource type is existing.
+   The private charter page shows only the current user's copy, so another user's copy of the same charter doesn't count. :)
 declare function resolver:is-private-metadata-resource-existing($uri-tokens as xs:string*, $resource-type as xs:string) as xs:boolean {
     let $atomid-string :=
         if ($resource-type = "my-charter") then
             "tag:www.monasterium.net,2011:/charter/" || $uri-tokens[last() - 2] || "/" || $uri-tokens[last() - 1]
         else
             "tag:www.monasterium.net,2011:/mycollection/" || $uri-tokens[last() - 1]
-    let $atomid := collection("/db/mom-data/xrx.user")//atom:id[. = $atomid-string]
+    let $base :=
+        if ($resource-type = "my-charter") then
+            "/db/mom-data/xrx.user/" || xmldb:encode-uri(xmldb:get-current-user()) || "/metadata.charter"
+        else
+            "/db/mom-data/xrx.user"
+    let $atomid := collection($base)//atom:id[. = $atomid-string]
     return
         exists($atomid)
 };
