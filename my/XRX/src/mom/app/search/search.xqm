@@ -33,6 +33,10 @@ declare namespace tei="http://www.tei-c.org/ns/1.0";
 
 (: request parameters :)
 declare variable $search:q := translate(request:get-parameter('q', ''), "'", '?');
+(: The term as it goes into the query's source. Lucene's query syntax gives / { } [ ] ^ :
+   and \ a meaning that a search such as the shelfmark FRA II/69 doesn't intend, so they
+   are searched as text, and & would start an entity reference in the string literal. :)
+declare variable $search:lucene-q := replace(replace($search:q, '([/{}\[\]\^:\\])', '\\$1'), '&amp;', '&amp;amp;');
 declare variable $search:img := request:get-parameter('img', '');
 declare variable $search:annotations := request:get-parameter('annotations', '');
 declare variable $search:sort := request:get-parameter('sort', 'date');
@@ -175,7 +179,7 @@ declare function search:query-string-scope($metadata-charter-db-base-collection-
 (: the basic full text query string :)
 declare function search:term-query-string() as xs:string {
 
-    concat("$context//cei:text[ft:query(./descendant-or-self::node(),'", $search:q, "',$search:options)]")
+    concat("$context//cei:text[ft:query(./descendant-or-self::node(),'", $search:lucene-q, "',$search:options)]")
 };
 
 
@@ -237,9 +241,9 @@ declare function search:compile-categories-map($result) {
 
     map:new(
         for $category in search:categories()
-        let $query-string := concat("$result/root()//", $category, "[ft:query(., '", $search:q, "', $search:options)]", 
+        let $query-string := concat("$result/root()//", $category, "[ft:query(., '", $search:lucene-q, "', $search:options)]", 
                               if($search:annotations = 'true') then "[@facs or ./descendant::node()/@facs]" else())
-        let $r := util:eval($query-string)
+        let $r := try { util:eval($query-string) } catch * { search:unparsable($err:code, $err:description, $err:value) }
         let $count := count($r)       
         return
         if($count gt 0) then map:entry($category, $r) else ()
@@ -499,6 +503,14 @@ declare function search:is-refused-by-lucene($q as xs:string) as xs:boolean {
     or matches(replace($q, '"[^"]*"', ''), '(^|[\s(+\-])[*?]')
 };
 
+(: A term that Lucene can't parse, such as an unclosed quote, finds nothing instead of
+   failing the page. util:eval stays in the callers, because the query strings use their
+   variables. :)
+declare function search:unparsable($code, $description, $value) {
+    if (contains($description, "Cannot parse '")) then ()
+    else error($code, $description, $value)
+};
+
 declare function search:eval2($query-string) {
     if(search:is-browse-action($query-string)) then ()
 
@@ -511,7 +523,7 @@ declare function search:eval2($query-string) {
         let $set := session:set-attribute($search:QUERY_TERM, $search:q)
         (: $search:QUERY_TERM is used to remember if the users called the search:is-first-action() :)
         let $search := search:cached(concat('first ', $xrx:lang, ' ', $query-string), function() {
-            let $result := util:eval($query-string)
+            let $result := try { util:eval($query-string) } catch * { search:unparsable($err:code, $err:description, $err:value) }
             let $map := search:compile-categories-map($result)
             return map {
                 'result': $result,
@@ -541,7 +553,7 @@ declare function search:eval2($query-string) {
     else if(search:is-filter-action()) then
         (: which categories filter-result excludes depends on the session, so only the evaluation is shared :)
         let $search := search:cached(concat('filter ', string-join(search:categories(), ','), ' ', $search:issued-place, ' ', $query-string), function() {
-            let $result := util:eval($query-string)
+            let $result := try { util:eval($query-string) } catch * { search:unparsable($err:code, $err:description, $err:value) }
             let $result := if($search:issued-place != "") then
                 search:search-issued-place($result)
                 else($result)
