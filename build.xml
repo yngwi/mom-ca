@@ -581,6 +581,31 @@
         <ant antfile="${exist-home}/build.xml" target="jnlp-unsign-all" useNativeBaseDir="true"/>
         <!-- sign all exist jars -->
         <ant antfile="${exist-home}/build.xml" target="jnlp-all" useNativeBaseDir="true"/>
+        <antcall target="patch-log4j"/>
+    </target>
+
+    <!-- eXist 4.7 ships log4j 2.11.0, whose lookups resolve ${jndi:…} in logged text, such as a
+         request path in an error message (CVE-2021-44228, CVE-2021-45046). Removing JndiLookup is
+         Apache's mitigation for log4j 2.10 and later. The jar is signed for Web Start, so the
+         target signs lib/core again. Run it only while eXist is stopped. -->
+    <target name="patch-log4j">
+        <log message="Removing JndiLookup from log4j"/>
+        <pathconvert property="log4j-core-jar">
+            <fileset dir="${exist-home}/lib/core" includes="log4j-core-*.jar"/>
+        </pathconvert>
+        <mkdir dir="${tmp-home}"/>
+        <zip destfile="${tmp-home}/log4j-core.jar">
+            <zipfileset src="${log4j-core-jar}" excludes="org/apache/logging/log4j/core/lookup/JndiLookup.class META-INF/*.SF META-INF/*.RSA META-INF/*.DSA"/>
+        </zip>
+        <move file="${tmp-home}/log4j-core.jar" tofile="${log4j-core-jar}" overwrite="true"/>
+        <fail message="${log4j-core-jar} still contains JndiLookup">
+            <condition>
+                <resourcecount when="greater" count="0">
+                    <zipfileset src="${log4j-core-jar}" includes="org/apache/logging/log4j/core/lookup/JndiLookup.class"/>
+                </resourcecount>
+            </condition>
+        </fail>
+        <ant antfile="${exist-home}/build/scripts/jarsigner.xml" target="jnlp-sign-core" useNativeBaseDir="true"/>
     </target>
 
     <target name="build-betterform">
